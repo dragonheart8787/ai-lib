@@ -17,7 +17,7 @@
   ];
   const TYPES=Object.fromEntries(TYPE_DATA.map(([id,color,shape,path])=>{
     const icon='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="'+path+'" stroke="#183329" stroke-width="1.15" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="'+path+'" stroke="#202837" stroke-width="1.35" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>');
     return [id,{color,shape,icon}];
   }));
   const DESIGNS=window.ATLAS_LAYOUTS;
@@ -59,7 +59,9 @@
   const panel=$('panel');
   const NODES=Object.fromEntries(Object.entries(DATA.snapshots).map(([key,s])=>[key,new Map(s.nodes.map(n=>[n.id,n]))]));
   const EDS=Object.fromEntries(Object.entries(DATA.snapshots).map(([key,s])=>[key,new Map(s.edges.map(e=>[e.id,e]))]));
+  const searchable=new Map();
   let drawn,toastTimer;
+  let searchNotes=[];
   const graph=new AtlasGraph({
     engine:$('cy'),stage:$('stage'),labels:$('label-layer'),regions:$('region-layer'),contours:$('contour-layer'),map:$('minimap'),
     types:TYPES,groups:GROUPS,families:FAMILIES,onNode:id=>selectNode(id,{open:mobile.matches}),onEdge:id=>selectEdge(id),
@@ -393,10 +395,14 @@
     box.hidden=!term;
     if(!term)return;
     const words=term.split(/\s+/u);
-    const current=modelData().notes;
-    const found=current.map(n=>{
-      const name=[n.id,n.label,...n.aliases].join(' ').toLocaleLowerCase();
-      const full=n.markdown.toLocaleLowerCase();
+    const found=searchNotes.map(n=>{
+      // Compare can clone rows, and a historic note can have different text.
+      let entry=searchable.get(n.markdown);
+      if(!entry){
+        entry={name:[n.id,n.label,...n.aliases].join(' ').toLocaleLowerCase(),full:n.markdown.toLocaleLowerCase()};
+        searchable.set(n.markdown,entry);
+      }
+      const {name,full}=entry;
       const score=words.every(w=>full.includes(w)||name.includes(w))?(name.startsWith(term)?4:name.includes(term)?3:1):0;
       return {n,score};
     }).filter(x=>x.score).sort((a,b)=>b.score-a.score||a.n.id.localeCompare(b.n.id)).slice(0,14);
@@ -750,6 +756,7 @@
     $('view-kicker').textContent=VIEWS[state.view][1];
     if(renderControls)controls();
     const data=modelData(),timed=state.view==='timeline';
+    searchNotes=data.notes;
     drawn=viewData(data);
     for(const id of ['cy','contour-layer','region-layer','label-layer','floating-tools','minimap'])$(id).hidden=timed;
     $('timeline').hidden=!timed;

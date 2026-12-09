@@ -4,6 +4,12 @@ window.AtlasGraph = class AtlasGraph {
   constructor({engine, stage, labels, regions, contours, map, types, groups, families, onNode, onEdge, onBlank, onView}) {
     Object.assign(this,{stage,labels,regions,contours,map,types,onEdge,groups,families,onView});
     this.pins = new Map();
+    this.labelWidths = new Map();
+    this.controls = document.getElementById('mode-controls');
+    this.navigation = stage.querySelector('.nav-tools');
+    this.mapLayer = document.createElement('canvas');
+    this.mapLayer.width = map.width;
+    this.mapLayer.height = map.height;
     this.measure = document.createElement('canvas').getContext('2d');
     this.current = {nodes:[],edges:[],positions:{},visible:[],regions:[],communities:[]};
     this.cy = cytoscape({
@@ -14,17 +20,26 @@ window.AtlasGraph = class AtlasGraph {
     });
     this.cy.on('mouseover mouseout','node',e=>{
       this.hovered=e.type==='mouseover'?e.target.id():null;
+      this.rankedNotes=null;
       e.target.toggleClass('hovered',Boolean(this.hovered));this.queue();
     });
     this.cy.on('tap','node', e=>onNode(e.target.id()));
     this.cy.on('tap','edge', e=>onEdge(e.target.id()));
     this.cy.on('tap', e=>{if(e.target===this.cy) onBlank();});
-    this.cy.on('zoom pan resize position drag',()=>this.queue());
+    this.cy.on('zoom pan resize',()=>this.queue());
+    this.cy.on('position',()=>{
+      this.invalidateGeometry();
+      this.queue();
+    });
     this.cy.on('free','node', e=>{if(this.pins.has(e.target.id())) this.pins.set(e.target.id(),{...e.target.position()});});
     this.map.addEventListener('pointerdown',e=>this.navigateMap(e));
     this.map.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();this.fit();}});
     this.resize = new ResizeObserver(()=>{this.cy.resize();this.queue();});
     this.resize.observe(stage);
+  }
+  invalidateGeometry() {
+    this.communityShapes=null;
+    this.mapTransform=null;
   }
   readPaint(key) {return getComputedStyle(document.documentElement).getPropertyValue(key).trim();}
   rules() {
@@ -34,26 +49,27 @@ window.AtlasGraph = class AtlasGraph {
     return [
       {selector:'node', style:{
         'shape':'data(shape)','width':'data(size)','height':'data(size)',
-        'background-color':'data(color)','background-opacity':.94,
+        'background-color':'data(color)','background-opacity':.9,
         'border-width':1.8,'border-color':line,
         'underlay-opacity':0,'overlay-opacity':0,
         'text-events':'no',
         'background-image':'data(icon)','background-width':'55%','background-height':'55%',
-        'background-fit':'contain','background-image-opacity':.72
+        'background-fit':'contain','background-image-opacity':.88
       }},
-      {selector:'node.core',style:{'border-width':2.5,'border-color':light?'#293f38':'#c7e0d5'}},
-      {selector:'node.hovered, node.midpoint',style:{'border-width':3,'border-color':tint,'underlay-color':tint,'underlay-opacity':.15,'underlay-padding':5}},
+      {selector:'node.secondary',style:{'border-width':2,'border-color':light?'#586477':'#929cab'}},
+      {selector:'node.core',style:{'background-opacity':1,'border-width':2.8,'border-color':light?'#303d51':'#e4e8ee','z-index':2}},
+      {selector:'node.hovered, node.midpoint',style:{'border-width':3,'border-color':tint,'underlay-color':tint,'underlay-opacity':.1,'underlay-padding':4}},
       {selector:'node.hot',style:{'border-width':3,'border-color':tint,'z-index':7}},
-      {selector:'node.selected',style:{'underlay-opacity':.21,'underlay-color':tint,'underlay-padding':7,'border-width':4,'z-index':10}},
+      {selector:'node.selected',style:{'underlay-opacity':.14,'underlay-color':tint,'underlay-padding':5,'border-width':3.2,'z-index':10}},
       {selector:'node.pinned',style:{'border-style':'double','border-width':4,'border-color':'#f3c79c'}},
       {selector:'edge',style:{
         'curve-style':'unbundled-bezier','control-point-distances':'data(bend)','control-point-weights':.5,'width':1.3,'line-color':'data(color)','target-arrow-color':'data(color)',
         'source-arrow-color':'data(color)','target-arrow-shape':'none','source-arrow-shape':'none',
-        'arrow-scale':.68,'opacity':light?.55:.60,'overlay-opacity':0,'overlay-padding':11,
+        'arrow-scale':.68,'opacity':light?.53:.52,'overlay-opacity':0,'overlay-padding':11,
         'line-style':'data(style)'
       }},
-      {selector:'edge.cross',style:{opacity:light?.38:.36,'width':1.4}},
-      {selector:'edge.bridge',style:{opacity:.85,width:1.9}},
+      {selector:'edge.cross',style:{opacity:light?.62:.64,'width':1.55}},
+      {selector:'edge.bridge',style:{opacity:.86,width:1.9}},
       {selector:'edge.hot, edge.selected, edge.directional',style:{'target-arrow-shape':'triangle','source-arrow-shape':'data(reverse)'}},
       {selector:'edge.route',style:{'curve-style':'straight'}},
       {selector:'edge.hot',style:{width:2.45,opacity:.94,'arrow-scale':.88,'z-index':6}},
@@ -66,9 +82,15 @@ window.AtlasGraph = class AtlasGraph {
       {selector:'edge.removed',style:{'line-color':'#ef9f8e','target-arrow-color':'#ef9f8e','source-arrow-color':'#ef9f8e','line-style':'dashed','width':2.2,opacity:.82}}
     ];
   }
-  theme() {this.cy.style().fromJson(this.rules()).update();this.queue();}
+  theme() {
+    this.cy.style().fromJson(this.rules()).update();
+    this.invalidateGeometry();
+    this.queue();
+  }
   draw(data,{fit=false,reposition=false}={}) {
     this.current=data;
+    this.rankedNotes=null;
+    this.invalidateGeometry();
     const activeNodes=new Set(data.nodes.map(n=>n.id));
     const activeEdges=new Set(data.edges.map(e=>e.id));
     const cy=this.cy;
@@ -84,21 +106,26 @@ window.AtlasGraph = class AtlasGraph {
         const degree=data.degrees[row.id]||0;
         const route=data.primaryPath.has(row.id);
         const centrality=data.between[row.id]||0;
-        const info={id:row.id,color:shape.color,shape:shape.shape,icon:shape.icon,
-          size:route?(data.midpoints.has(row.id)?44:38):Math.round(20+Math.min(18,Math.sqrt(degree)*4+centrality*18)),type:row.type};
+        const core=degree>=6||centrality>=.088;
+        const secondary=!core&&(degree>=3||centrality>=.035);
+        const size=route?(data.midpoints.has(row.id)?44:38):core?37:secondary?30:23;
+        const info={id:row.id,color:shape.color,shape:shape.shape,icon:shape.icon,size,type:row.type};
         let n=cy.getElementById(row.id);
         const location=(!route&&this.pins.get(row.id))||data.positions[row.id]||{x:0,y:0};
         if(n.empty()) n=cy.add({group:'nodes',data:info,position:location});
         else{
-          n.data(info);
+          if(n.data('size')!==size)n.data('size',size);
           if(reposition&&!n.locked()) n.position(location);
         }
-        n.classes('');
-        n.toggleClass('core',degree>=6||centrality>=.088);
+        n.toggleClass('core',core);
+        n.toggleClass('secondary',secondary);
         n.toggleClass('midpoint',data.midpoints.has(row.id));
         n.toggleClass('added',row.delta==='added');
         n.toggleClass('removed',row.delta==='removed');
-        if(this.pins.has(row.id)&&!route){n.lock();n.addClass('pinned');}else if(n.locked())n.unlock();
+        const pinned=this.pins.has(row.id)&&!route;
+        n.toggleClass('pinned',pinned);
+        if(pinned&&!n.locked())n.lock();
+        if(!pinned&&n.locked())n.unlock();
       }
       for(const row of data.edges){
         const directed = row.evidence[0];
@@ -112,8 +139,8 @@ window.AtlasGraph = class AtlasGraph {
         let edge=cy.getElementById(row.id);
         if(edge.nonempty()&&(edge.source().id()!==info.source||edge.target().id()!==info.target)){edge.remove();edge=cy.collection();}
         if(edge.empty()) edge=cy.add({group:'edges',data:info});
-        else edge.data(info);
-        edge.classes('');
+        else if(edge.data('color')!==info.color||edge.data('style')!==info.style||
+                edge.data('reverse')!==info.reverse||edge.data('bend')!==info.bend)edge.data(info);
         edge.toggleClass('cross',cross);
         edge.toggleClass('bridge',bridge&&data.layout==='intelligence');
         edge.toggleClass('directional',this.near===true);
@@ -151,8 +178,8 @@ window.AtlasGraph = class AtlasGraph {
     if(!current.nodes.length) return;
     this.cy.resize();
     const b=this.bounds(true);
-    const w=this.cy.width(),h=this.cy.height(), controls=document.getElementById('mode-controls');
-    const top=current.control?controls.offsetTop+controls.offsetHeight+14:52, bottom=54;
+    const w=this.cy.width(),h=this.cy.height(), controls=this.controls;
+    const top=current.control?controls.offsetTop+controls.offsetHeight+14:42, bottom=46;
     const gap=w<550?18:36;
     const zoom=Math.min(current.primaryPath.size?1.48:1.23,Math.max(.13,Math.min((w-2*gap)/Math.max(90,b.x2-b.x1),(h-top-bottom)/Math.max(80,b.y2-b.y1))));
     const midX=(b.x1+b.x2)/2,midY=(b.y1+b.y2)/2;
@@ -177,7 +204,12 @@ window.AtlasGraph = class AtlasGraph {
         this.drawOverlay();
         this.drawMap();
       }
-      if(this.onView) this.onView(...this.density());
+      const view=this.density();
+      const percentage=Math.round(view[0]*100);
+      if(this.onView&&percentage!==this.displayedZoom){
+        this.displayedZoom=percentage;
+        this.onView(...view);
+      }
     });
   }
   hull(points) {
@@ -196,35 +228,47 @@ window.AtlasGraph = class AtlasGraph {
     };
     return [...side(sorted),...side(sorted.reverse())];
   }
-  drawCommunities(points,fragment,place,w,h,scale) {
-    const canvas=this.contours, dpr=devicePixelRatio||1;
-    if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
-      canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
-    }
-    const ctx=canvas.getContext('2d');
-    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
-    const light=document.documentElement.dataset.theme==='light';
+  buildCommunityShapes() {
+    const offsets=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)]);
+    const shapes=[];
     for(const area of this.current.communities){
-      const active=area.ids.map(id=>points.get(id)).filter(Boolean);
+      const active=area.ids.map(id=>this.cy.getElementById(id)).filter(n=>n.nonempty());
       if(active.length<2)continue;
-      const cloud=active.flatMap(p=>Array.from({length:8},(_,i)=>{
-        const t=i*Math.PI/4, r=p.r+Math.max(13,28*scale);
-        return {x:p.x+Math.cos(t)*r,y:p.y+Math.sin(t)*r};
-      }));
+      const cloud=active.flatMap(n=>{
+        const {x,y}=n.position(),r=n.data('size')/2+25;
+        return offsets.map(([dx,dy])=>({x:x+r*dx,y:y+r*dy}));
+      });
       const hull=this.hull(cloud);
-      ctx.beginPath();
+      const path=new Path2D();
+      const mid=(p,q)=>[(p.x+q.x)/2,(p.y+q.y)/2];
+      path.moveTo(...mid(hull.at(-1),hull[0]));
       for(const [i,p] of hull.entries()){
-        const q=hull[(i+1)%hull.length],x=(p.x+q.x)/2,y=(p.y+q.y)/2;
-        if(i===0)ctx.moveTo(x,y);else ctx.quadraticCurveTo(p.x,p.y,x,y);
+        path.quadraticCurveTo(p.x,p.y,...mid(p,hull[(i+1)%hull.length]));
       }
-      const p=hull[0],q=hull[1];ctx.quadraticCurveTo(p.x,p.y,(p.x+q.x)/2,(p.y+q.y)/2);
-      ctx.closePath();ctx.fillStyle=area.color;ctx.strokeStyle=area.color;
-      ctx.globalAlpha=light?.1:.055;ctx.fill();
-      ctx.globalAlpha=light?.43:.25;ctx.lineWidth=1;ctx.stroke();ctx.globalAlpha=1;
-      const x=active.reduce((sum,p)=>sum+p.x,0)/active.length;
-      const top=Math.min(...hull.map(p=>p.y)),bottom=Math.max(...hull.map(p=>p.y));
-      const tag=place(area.label,area.id,'group-caption',tw=>[[x-tw/2,top-17],[x-tw/2,bottom+1]],fragment);
-      if(tag)tag.style.setProperty('--community',light?'#48566b':area.color);
+      path.closePath();
+      shapes.push({area,path,x:active.reduce((sum,n)=>sum+n.position().x,0)/active.length,
+        top:Math.min(...hull.map(p=>p.y)),bottom:Math.max(...hull.map(p=>p.y))});
+    }
+    return shapes;
+  }
+  drawCommunities(place,w,h,scale,pan) {
+    const canvas=this.contours, dpr=devicePixelRatio||1;
+    const width=Math.round(w*dpr),height=Math.round(h*dpr);
+    if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+    const ctx=canvas.getContext('2d');
+    ctx.resetTransform();ctx.clearRect(0,0,width,height);
+    ctx.setTransform(dpr*scale,0,0,dpr*scale,dpr*pan.x,dpr*pan.y);
+    const light=document.documentElement.dataset.theme==='light';
+    this.communityShapes??=this.buildCommunityShapes();
+    for(const {area,path,x,top,bottom} of this.communityShapes){
+      ctx.fillStyle=area.color;ctx.strokeStyle=area.color;
+      ctx.globalAlpha=light?.13:.063;ctx.fill(path);
+      ctx.globalAlpha=light?.42:.21;ctx.lineWidth=1/scale;ctx.stroke(path);ctx.globalAlpha=1;
+      const center=x*scale+pan.x;
+      const tag=place(area.label,area.id,'group-caption',tw=>[
+        [center-tw/2,top*scale+pan.y-19],[center-tw/2,bottom*scale+pan.y+3]
+      ]);
+      if(tag)tag.style.setProperty('--community',light?'#425067':area.color);
     }
   }
   drawOverlay() {
@@ -232,35 +276,46 @@ window.AtlasGraph = class AtlasGraph {
     if(!w||!h)return;
     const sheet=this.current,[relative]=this.density(),route=sheet.primaryPath?.size>0;
     const near=relative>=1.58,mid=relative>=1.13;
+    const detail=mid?'detail':'overview';
+    if(this.labels.dataset.density!==detail)this.labels.dataset.density=detail;
     if(this.near!==near){this.near=near;cy.edges().toggleClass('directional',near);}
     const labels=document.createDocumentFragment(),regions=document.createDocumentFragment();
     const obstacles=[],points=new Map();
-    const control=document.getElementById('mode-controls');
-    const fixedTop=sheet.control?control.offsetTop+control.offsetHeight+7:50;
-    const nav=document.querySelector('.nav-tools').getBoundingClientRect();
+    const control=this.controls;
+    const fixedTop=sheet.control?control.offsetTop+control.offsetHeight+7:44;
+    const nav=this.navigation.getBoundingClientRect();
     const stage=this.stage.getBoundingClientRect();
     if(nav.width&&nav.height)obstacles.push({x:nav.left-stage.left,y:nav.top-stage.top,w:nav.width,h:nav.height});
     for(const n of cy.nodes()){
       const {x,y}=n.renderedPosition(),r=n.renderedWidth()/2+2;
       if(x+r<0||x-r>w||y+r<0||y-r>h)continue;
-      points.set(n.id(),{x,y,r});
+      points.set(n.id(),{x,y,r,core:n.hasClass('core'),secondary:n.hasClass('secondary')});
       obstacles.push({x:x-r,y:y-r,w:2*r,h:2*r});
     }
     const place=(label,id,klass,choices,fragment=labels)=>{
       const edge=klass==='edge-label',caption=klass==='group-caption';
-      const size=caption?(w<525?9:10):edge?10:route?13:11;
+      const core=klass.includes('essential');
+      const emphasized=klass.includes('emphasis');
+      const size=caption?(w<525?9:10):edge?10:route?(w<525?12:13):core||emphasized?13:mid?12:11.5;
       const height=route?(edge?23:20):18;
-      this.measure.font=(caption?'790':edge?'630':'750')+' '+size+'px system-ui, "Noto Sans TC", sans-serif';
-      const tw=Math.ceil(this.measure.measureText(label).width)+(caption?24:edge?18:10);
-      for(const [x,y] of choices(tw)){
+      const weight=caption?790:edge?630:core||emphasized?740:640;
+      const key=label+'|'+size+'|'+weight;
+      let tw=this.labelWidths.get(key);
+      if(tw===undefined){
+        this.measure.font=weight+' '+size+'px system-ui, "Noto Sans TC", sans-serif';
+        tw=Math.ceil(this.measure.measureText(label).width)+(caption?33:edge?19:12);
+        this.labelWidths.set(key,tw);
+      }
+      for(const candidate of choices(tw)){
+        const [x,y]=candidate.map(Math.round);
         if(x<5||y<fixedTop||x+tw>w-5||y+height>h-6||
           obstacles.some(b=>x<b.x+b.w&&x+tw>b.x&&y<b.y+b.h&&y+height>b.y))continue;
         const labelEl=document.createElement(edge?'button':'span');
         labelEl.className=klass;labelEl.dataset.id=id;
-        Object.assign(labelEl.style,{left:Math.round(x)+'px',top:Math.round(y)+'px'});
+        labelEl.style.left=x+'px';labelEl.style.top=y+'px';
         labelEl.textContent=label;
         if(edge)labelEl.onclick=()=>this.onEdge(id);
-        obstacles.push({x,y,w:tw+2,h:height+2});fragment.append(labelEl);
+        obstacles.push({x:x-1,y:y-1,w:tw+3,h:height+3});fragment.append(labelEl);
         return labelEl;
       }
       return null;
@@ -276,31 +331,33 @@ window.AtlasGraph = class AtlasGraph {
     }
     const rank=row=>(sheet.selected===row.id?1000:0)+(this.hovered===row.id?450:0)+
       (sheet.hotNodes.has(row.id)?200:0)+(row.delta==='added'?11:0)+(sheet.degrees[row.id]||0)+(sheet.between?.[row.id]||0)*22;
-    const ranked=[...sheet.nodes].sort((a,b)=>rank(b)-rank(a)||a.id.localeCompare(b.id));
+    this.rankedNotes??=[...sheet.nodes].sort((a,b)=>rank(b)-rank(a)||a.id.localeCompare(b.id));
     const representatives=new Map();
-    const cap=near?92:mid?58:w>=1100?35:w>=700?28:16;
+    const cap=near?88:mid?63:w>=1100?49:w>=700?37:21;
     let count=0;
     const nodes=()=>{
-      for(const note of ranked){
+      for(const note of this.rankedNotes){
         const p=points.get(note.id);
         if(!p)continue;
         const preferred=sheet.hotNodes.has(note.id)||sheet.selected===note.id||this.hovered===note.id;
         const group=sheet.groups.get(note.id);
         const prior=representatives.get(group)||0;
-        if(!preferred&&(count>=cap||(!near&&prior>=(mid?8:w<550?2:4))||(route&&!mid)))continue;
+        if(!preferred&&(count>=cap||(!near&&prior>=(mid?9:w<550?4:7))||(route&&!mid)))continue;
         const compactRoute=route&&sheet.pathVertical&&w<460;
         const label=(route||near)&&!compactRoute?note.id:note.label;
-        const trim=route||near?46:29;
-        const placed=place(label.length>trim?label.slice(0,trim-1)+'…':label,note.id,'graph-label'+(preferred?' emphasis':''),
+        const trim=route||near?46:33;
+        const tier=p.core?' essential':p.secondary?' supporting':'';
+        const placed=place(label.length>trim?label.slice(0,trim-1)+'…':label,note.id,'graph-label'+tier+(preferred?' emphasis':''),
           tw=>{
-            const above=[p.x-tw/2,p.y-p.r-22],below=[p.x-tw/2,p.y+p.r+4];
+            const above=[p.x-tw/2,p.y-p.r-21],below=[p.x-tw/2,p.y+p.r+3];
             const right=[p.x+p.r+4,p.y-9],left=[p.x-p.r-tw-5,p.y-9];
-            return route?(sheet.pathVertical?[left,right,below]:[below,above,right,left]):[right,left,below,above];
+            if(route)return sheet.pathVertical?[left,right,below]:[below,above,right,left];
+            return p.core?[below,right,left,above]:[right,left,below,above];
           });
         if(placed){representatives.set(group,prior+1);count++;}
       }
     };
-    this.drawCommunities(points,labels,place,w,h,scale);
+    this.drawCommunities(place,w,h,scale,pan);
     nodes();
     if(route||near||sheet.edgeLabels){
       let shown=0;
@@ -323,21 +380,28 @@ window.AtlasGraph = class AtlasGraph {
     const w=map.width,h=map.height;
     ctx.clearRect(0,0,w,h);
     if(!this.current.nodes.length) return;
-    const b=this.bounds(true);
-    const scale=Math.min((w-16)/(b.x2-b.x1||1),(h-16)/(b.y2-b.y1||1));
-    const ox=(w-(b.x2-b.x1)*scale)/2-b.x1*scale,oy=(h-(b.y2-b.y1)*scale)/2-b.y1*scale;
-    const loc=(p)=>[p.x*scale+ox,p.y*scale+oy];
-    this.mapTransform={scale,ox,oy};
-    ctx.globalAlpha=.60;ctx.strokeStyle=this.readPaint('--hardline');ctx.lineWidth=1;
-    for(const e of this.cy.edges()){
-      const a=loc(e.source().position()),b=loc(e.target().position());
-      ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();
+    if(!this.mapTransform){
+      const b=this.bounds(true);
+      const scale=Math.min((w-16)/(b.x2-b.x1||1),(h-16)/(b.y2-b.y1||1));
+      const ox=(w-(b.x2-b.x1)*scale)/2-b.x1*scale,oy=(h-(b.y2-b.y1)*scale)/2-b.y1*scale;
+      const loc=p=>[p.x*scale+ox,p.y*scale+oy];
+      this.mapTransform={scale,ox,oy,loc};
+      const layer=this.mapLayer.getContext('2d');
+      layer.clearRect(0,0,w,h);
+      layer.globalAlpha=.6;layer.strokeStyle=this.readPaint('--hardline');layer.lineWidth=1;
+      layer.beginPath();
+      for(const e of this.cy.edges()){
+        layer.moveTo(...loc(e.source().position()));layer.lineTo(...loc(e.target().position()));
+      }
+      layer.stroke();
+      layer.globalAlpha=.9;
+      for(const node of this.cy.nodes()){
+        const [x,y]=loc(node.position());layer.fillStyle=node.data('color');
+        layer.fillRect(x-1.2,y-1.2,2.4,2.4);
+      }
     }
-    ctx.globalAlpha=.9;
-    for(const node of this.cy.nodes()){
-      const [x,y]=loc(node.position());ctx.fillStyle=node.data('color');
-      ctx.fillRect(x-1.2,y-1.2,2.4,2.4);
-    }
+    ctx.drawImage(this.mapLayer,0,0);
+    const {loc,scale}=this.mapTransform;
     const pan=this.cy.pan(), zoom=this.cy.zoom();
     const start=loc({x:-pan.x/zoom,y:-pan.y/zoom});
     const size=[this.cy.width()*scale/zoom,this.cy.height()*scale/zoom];

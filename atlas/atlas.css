@@ -98,16 +98,16 @@ body.presentation{grid-template-rows:minmax(0,1fr)}body.presentation .top,body.p
   --ink:#f2f0eb; --muted:#a7a9ae; --soft:#c5c7ce; --dim:#858a94;
   --bg:#111217; --panel:#17191f; --top:#15161c; --raised:#23262f;
   --hover:#2b2f3a; --line:#2a2d37; --hardline:#414650; --accent:#dbc595; --accent-ink:#261e0e;
-  --canvas:#101217; --surface:#1a1d25ee; --shadow:#03050b85;
+  --canvas:#12151c; --surface:#1a1d25ee; --shadow:#03050b85;
   --sidebar:242px; --inspector:345px; color-scheme:dark;
 }
 :root[data-theme=light] {
   --ink:#202432; --muted:#465060; --soft:#464c5b; --dim:#596474;
   --bg:#f0f1f5; --panel:#fafafc; --top:#f8f9fc; --raised:#e8ebf1;
   --hover:#e1e5ed; --line:#d8dce6; --hardline:#bfc5d4; --accent:#634921; --accent-ink:#fff;
-  --canvas:#eef0f5; --surface:#fafbffed; --shadow:#20294220; color-scheme:light;
+  --canvas:#eef1f6; --surface:#fafbffed; --shadow:#20294220; color-scheme:light;
 }
-body {grid-template-rows:57px minmax(0,1fr)}
+body {grid-template-rows:53px minmax(0,1fr)}
 .top{padding:0 22px;gap:12px}.top .icon{width:42px;height:42px}
 .mark{border-color:transparent;background:none;width:27px;height:27px}
 .brand{gap:6px}.brand strong{letter-spacing:-.03em;font-size:15px}
@@ -115,7 +115,7 @@ body {grid-template-rows:57px minmax(0,1fr)}
 .snapshot-picker select{background:transparent;border-color:var(--line);font-size:11px}
 .snapshot-picker span{font-size:10px}
 .workspace,.workspace.left-closed,.workspace.right-closed,.workspace.left-closed.right-closed{display:block}
-.center{position:absolute;inset:0;isolation:auto;display:grid;grid-template-rows:54px minmax(0,1fr) 37px}
+.center{position:absolute;inset:0;isolation:auto;display:grid;grid-template-rows:49px minmax(0,1fr) 33px}
 .viewbar{z-index:10;position:relative;padding-inline:20px;background:var(--top);border-bottom:1px solid var(--line);gap:11px}
 .views{gap:2px;flex:none}.views button,.toggle-chip{padding-inline:9px;font-size:11px;min-height:34px}
 .views button[aria-current=true],.toggle-chip[aria-pressed=true]{box-shadow:none;background:var(--raised);color:var(--ink)}
@@ -126,10 +126,9 @@ body {grid-template-rows:57px minmax(0,1fr)}
 .quick-search .search-results{position:absolute;top:37px;left:0;right:0;box-shadow:0 14px 34px var(--shadow);z-index:22}
 .search-switch{display:none}.toggle-chip{font-size:10px;background:var(--raised)}
 .stage{
- background:radial-gradient(ellipse at 45% 48%,color-mix(in srgb,var(--canvas),#6378ad 9%),transparent 61%),
-            radial-gradient(ellipse at 80% 69%,color-mix(in srgb,var(--canvas),#807357 5%),transparent 51%),var(--canvas);
+ background:radial-gradient(ellipse at 49% 42%,color-mix(in srgb,var(--canvas),#626d83 8%),transparent 70%),var(--canvas);
 }
-.stage::before{background:radial-gradient(circle,color-mix(in srgb,var(--muted),transparent 70%) .65px,transparent .9px) 2px 2px/27px 27px;opacity:.29}
+.stage::before{background:radial-gradient(circle,color-mix(in srgb,var(--muted),transparent 70%) .65px,transparent .9px) 2px 2px/29px 29px;opacity:.17}
 .contour-layer{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
 .region-layer{z-index:2}.label-layer{z-index:4}#cy{z-index:3}
 .graph-heading{left:24px;top:17px;flex-direction:column;gap:2px}
@@ -137,8 +136,18 @@ body {grid-template-rows:57px minmax(0,1fr)}
 .graph-heading #view-kicker{letter-spacing:.028em;font-size:11px}
 .graph-label,.edge-label{color:var(--ink);font-size:11px;line-height:18px;height:18px;padding:0 4px;letter-spacing:.002em;background:color-mix(in srgb,var(--canvas),transparent 14%)}
 .graph-label.emphasis{color:var(--ink);font-weight:750;background:var(--surface);box-shadow:0 0 0 1px var(--hardline)}
-.graph-label.essential{font-weight:730}
-.group-caption{position:absolute;color:var(--community,var(--muted));padding:0 6px;min-height:18px;font-size:10px;font-weight:790;letter-spacing:.13em;white-space:nowrap;text-shadow:0 1px 5px var(--canvas),0 0 10px var(--canvas)}
+#label-layer{
+  --node-label-size:11.5px;
+  --path-label-size:13px;
+}
+#label-layer[data-density=detail]{--node-label-size:12px}
+#label-layer .graph-label{font:640 var(--node-label-size)/18px system-ui,"Noto Sans TC",sans-serif;color:var(--soft);
+  background:color-mix(in srgb,var(--canvas),transparent 11%);letter-spacing:0}
+#label-layer .graph-label.essential,#label-layer .graph-label.emphasis{color:var(--ink);font-size:13px;font-weight:740}
+#label-layer .graph-label.emphasis{background:var(--surface)}
+body[data-atlas-view=path] #label-layer .graph-label{font-size:var(--path-label-size);line-height:20px}
+@media(max-width:524px){#label-layer{--path-label-size:12px}}
+.group-caption{position:absolute;color:var(--community,var(--muted));padding:0 6px;min-height:18px;font:790 10px/18px system-ui,"Noto Sans TC",sans-serif;letter-spacing:.07em;white-space:nowrap;text-shadow:0 1px 3px var(--canvas)}
 .group-caption::before{content:'';display:inline-block;width:8px;height:1px;background:currentColor;margin:0 5px 3px 0}
 .edge-label{border:1px solid var(--line);box-shadow:none;font-size:10px;color:var(--soft);font-weight:630}
 button.edge-label{pointer-events:auto;cursor:pointer;padding-inline:7px;outline-offset:3px}
@@ -149,9 +158,9 @@ body[data-atlas-view='path'] .minimap{display:none}
 .mode-controls{top:70px;left:24px;border-color:var(--line);box-shadow:none;padding:7px;max-width:850px;gap:7px}
 .canvas-footer{padding-inline:20px;gap:14px;background:var(--top)}
 .zoom-scale{font:10px ui-monospace,monospace;color:var(--muted)}.nav-tools{right:17px;bottom:14px}
-.floating-tools{border-color:var(--hardline);background:var(--surface);box-shadow:0 8px 29px var(--shadow)}
+.floating-tools{border-color:var(--hardline);background:var(--surface);box-shadow:0 5px 19px var(--shadow)}
 .minimap{border-color:var(--line);background:var(--surface)}
-.workspace .explorer,.workspace .inspector{position:absolute;z-index:12;top:65px;bottom:49px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 37px var(--shadow);backdrop-filter:blur(14px)}
+.workspace .explorer,.workspace .inspector{position:absolute;z-index:12;top:65px;bottom:49px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 29px var(--shadow);backdrop-filter:blur(14px)}
 .workspace .explorer{left:13px;width:var(--sidebar)}
 .workspace .inspector{right:13px;width:var(--inspector)}
 .workspace.left-closed .explorer,.workspace.right-closed .inspector{visibility:hidden;pointer-events:none}

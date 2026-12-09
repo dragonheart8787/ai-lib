@@ -1,4 +1,4 @@
-# AI Intelligence Atlas V3
+# AI Intelligence Atlas V3.1
 
 AI 產業、基礎模型、訓練推論、半導體、雲端、Agent 與研究的證據圖譜。以 Obsidian Markdown 為資料母本，以 Cytoscape.js 呈現可操作的靜態網站。
 
@@ -24,7 +24,7 @@ AI 產業、基礎模型、訓練推論、半導體、雲端、Agent 與研究�
 
 `before.html` 和 `after.html` 是原課程單檔版。首頁可用相同的新版視覺規則查看兩個歷史快照和 Extended V2。原始快照和作業架構可在備份分支與 Vault 查閱。
 
-關係統計以唯一無向節點對為單位，同一關係的各份證據保留其實際方向。群集按實體及用途整理，社群另外以 Louvain 網路結構計算。方向會用於 PageRank；Degree、Betweenness 和連通分量以無向圖處理。節點尺寸使用度數與仲介中心性，衡量選定快照內的連線結構。
+關係統計以唯一無向節點對為單位，同一關係的各份證據保留其實際方向。群集按實體及用途整理，社群另外以 Louvain 網路結構計算。方向會用於 PageRank；Degree、Betweenness 和連通分量以無向圖處理。三層節點尺寸使用度數與中介中心性，衡量選定快照內的連線結構。原始兩版各有 7 種節點類型。Extended V2 有 8 種，新增「研究」類。
 
 ## 專案架構
 
