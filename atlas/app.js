@@ -20,13 +20,20 @@
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="'+path+'" stroke="#183329" stroke-width="1.15" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>');
     return [id,{color,shape,icon}];
   }));
+  const DESIGNS=window.ATLAS_LAYOUTS;
+  const COMMUNITY_NAMES=[
+    ['模型架構與推論','#abb9eb'],['GPU 與雲端算力','#8fc7be'],['代理與工具協定','#d5b6d7'],
+    ['基礎模型與部署','#a5bedb'],['檢索與生成','#e2c785'],['DeepSeek 模型','#e4a99b'],
+    ['開源訓練工具','#a9c2a1'],['Google 模型與雲端','#aeb9e5'],['晶片與先進封裝','#e1b18f']
+  ];
   const VIEWS={
-    cluster:['群集圖譜','按實體與用途定位知識'],
-    galaxy:['星系圖譜','整體網路的拓撲'],
+    cluster:['語意社群','依 V2 的 Louvain 社群辨識知識群落'],
+    galaxy:['自然星系','沿真實連線探索整體網路'],
+    intelligence:['橋接網路','突出跨社群的關係與橋接實體'],
     hierarchy:['技術堆疊','按實體角色分層'],
     timeline:['時間軸','已記載的研究與產品時間'],
     focus:['鄰居探索','每一圈代表一階實際連線'],
-    path:['關係路徑','依據目前快照與篩選'],
+    path:['關係路徑','點選關係標籤可查閱證據'],
     comparison:['版本比較','兩個版本共用固定座標']
   };
   const STORIES={
@@ -46,7 +53,7 @@
     compareLeft:Object.hasOwn(SNAP_NAMES,query.get('base'))?query.get('base'):'after',
     compareRight:Object.hasOwn(SNAP_NAMES,query.get('against'))?query.get('against'):'extended',
     diff:new Set(['added','removed','same']),history:[],cursor:-1,metric:'degree',analytic:null,
-    left:true,right:true,mobile:null,presentation:false,story:null,searchActive:0
+    left:false,right:false,mobile:null,context:query.get('context')==='1',presentation:false,story:null,searchActive:0
   };
   const mobile=matchMedia('(max-width: 920px)');
   const panel=$('panel');
@@ -54,9 +61,9 @@
   const EDS=Object.fromEntries(Object.entries(DATA.snapshots).map(([key,s])=>[key,new Map(s.edges.map(e=>[e.id,e]))]));
   let drawn,toastTimer;
   const graph=new AtlasGraph({
-    engine:$('cy'),stage:$('stage'),labels:$('label-layer'),regions:$('region-layer'),map:$('minimap'),
+    engine:$('cy'),stage:$('stage'),labels:$('label-layer'),regions:$('region-layer'),contours:$('contour-layer'),map:$('minimap'),
     types:TYPES,groups:GROUPS,families:FAMILIES,onNode:id=>selectNode(id,{open:mobile.matches}),onEdge:id=>selectEdge(id),
-    onBlank:()=>{if(state.view!=='path'&&state.view!=='focus')clearSelection();},onView:zoom=>{$('floating-tools').title='縮放 '+Math.round(zoom*100)+'%';}
+    onBlank:()=>{if(state.view!=='path'&&state.view!=='focus')clearSelection();},onView:(relative,level)=>{$('zoom-scale').textContent=level+' · '+Math.round(relative*100)+'%';}
   });
 
   function element(tag,text,klass) {
@@ -97,6 +104,7 @@
       if(state.target)p.set('to',state.target);
       if(state.direction==='directed')p.set('direction','directed');
       if(state.pathKind==='common')p.set('kind','common');
+      if(state.context)p.set('context','1');
     }
     if(state.view==='comparison'){
       p.set('base',state.compareLeft);
@@ -114,7 +122,7 @@
       await navigator.clipboard.writeText(url);
       notify('已複製視圖網址');
     }catch{
-      openPanel();
+      openPanel(true);
       panel.prepend(element('p','可複製以下網址分享目前視圖。'));
       const field=element('input');
       field.className='share-field';field.value=url;field.readOnly=true;field.setAttribute('aria-label','分享網址');
@@ -167,7 +175,7 @@
     if(key===state.dataset)return;
     state.dataset=key;state.selected=null;state.edge=null;state.analytic=null;state.path=null;
     state.history=[];state.cursor=-1;
-    state.source='';state.target='';state.story=null;
+    state.source='';state.target='';state.context=false;state.story=null;
     clearFilters({render:false});
     renderFilters();
     refresh({fit:true,reposition:true});
@@ -268,61 +276,61 @@
     }
     return {nodes,edges,message:edges.length+' 條關係'};
   }
-  function routePositions(path) {
-    const coords={},ids=path.nodes;
+  function routePositions(path, neighbors, degrees) {
+    const ids=path.nodes;
+    const vertical=innerWidth<650;
+    const coords={};
+    const stride=vertical?94:166;
+    const put=(id,lateral,offset)=>{coords[id]=vertical?{x:offset,y:lateral}:{x:lateral,y:offset};};
     if(path.shared){
-      const shared=path.shared;
-      coords[ids[0]]={x:0,y:0};coords[ids.at(-1)]={x:540,y:0};
-      shared.forEach((n,i)=>{coords[n]={x:270,y:(i-(shared.length-1)/2)*112};});
-    }else ids.forEach((id,i)=>{coords[id]={x:i*152,y:(i%2===0?0:57)};});
-    return coords;
-  }
-  function adaptClusters(positions, boxes) {
-    if(innerWidth>920||innerWidth>innerHeight) return {positions,boxes};
-    const adapted={},newBoxes={};
-    DATA.groups.forEach(([id],i)=>{
-      const former=boxes[id];
-      const x=(i%2)*530,y=Math.floor(i/2)*287;
-      newBoxes[id]={...former,x,y};
-      for(const [name,pt] of Object.entries(positions)){
-        if(pt.x>=former.x&&pt.x<=former.x+former.w&&pt.y>=former.y&&pt.y<=former.y+former.h){
-          adapted[name]={x:pt.x-former.x+x,y:pt.y-former.y+y};
-        }
-      }
-    });
-    return {positions:adapted,boxes:newBoxes};
-  }
-  function regions(layout,notes,boxes) {
-    if(layout==='cluster'||layout==='comparison'){
-      return DATA.groups.map(([name,label,short,color])=>({
-        ...boxes[name],label,short,color,count:notes.filter(n=>n.group===name).length
+      put(ids[0],0,0);put(ids.at(-1),stride*2,0);
+      path.shared.forEach((n,i)=>put(n,stride,(i-(path.shared.length-1)/2)*(vertical?146:92)));
+    }else ids.forEach((id,i)=>put(id,i*stride,0));
+    if(state.context){
+      const pairs=ids.map(id=>[id,[...(neighbors.get(id)?.keys()||[])]
+        .filter(other=>!coords[other]).sort((a,b)=>degrees[b]-degrees[a]||a.localeCompare(b)).slice(0,2)]);
+      pairs.forEach(([id,others],i)=>others.forEach((other,j)=>{
+        if(coords[other])return;
+        const p=coords[id],side=(i+j)%2?1:-1;
+        put(other,(vertical?p.y:p.x)+(j?19:-15),(vertical?p.x:p.y)+side*(vertical?113:87));
       }));
     }
-    if(layout==='hierarchy'){
-      return DATA.tiers.map((label,i)=>({...DATA.layout.tiers[i],short:label,color:DATA.groups[i][3],count:notes.filter(n=>n.tier===i).length}));
-    }
-    return [];
+    return coords;
+  }
+  function naturalPositions(layout){
+    const positions=DESIGNS.positions[layout==='comparison'?'cluster':layout];
+    const portrait=matchMedia('(orientation: portrait)').matches;
+    return Object.fromEntries(Object.entries(positions).map(([id,p])=>[
+      id,portrait?{x:-p.y,y:p.x}:{x:p.x*1.12,y:p.y}
+    ]));
   }
   function viewData(raw) {
-    const layout=['galaxy','hierarchy','comparison'].includes(state.view)?state.view:'cluster';
-    let positions=DATA.layout[layout==='comparison'?'cluster':layout];
-    let boxes=DATA.layout.boxes;
-    if(layout==='cluster'||layout==='comparison')({positions,boxes}=adaptClusters(positions,boxes));
-    let notes=raw.notes,edges=raw.edges,regional=regions(layout,notes,boxes);
-    let hotNodes=new Set(),hotEdges=new Set();
+    const layout=['galaxy','intelligence','hierarchy','comparison'].includes(state.view)?state.view:'cluster';
+    let positions=layout==='hierarchy'?DATA.layout.hierarchy:naturalPositions(layout);
+    let notes=raw.notes,edges=raw.edges;
+    let regions=layout==='hierarchy'?DATA.tiers.map((label,i)=>({
+      ...DATA.layout.tiers[i],short:label,label,color:DATA.groups[i][3],count:notes.filter(n=>n.tier===i).length
+    })):[];
+    const showCommunities=['cluster','comparison','intelligence'].includes(state.view);
+    const communities=showCommunities?DESIGNS.communities.map(({id,active})=>({
+      id,ids:active,label:COMMUNITY_NAMES[id][0],color:COMMUNITY_NAMES[id][1]
+    })):[];
+    const between=selectedSnapshot().analysis.between;
+    let hotNodes=new Set(),hotEdges=new Set(),primaryPath=new Set(),midpoints=new Set();
     const neighbors=adjacency(notes,edges);
     if(state.view==='focus'&&state.selected&&raw.visible.has(state.selected)){
       const layers=ring(neighbors,state.selected,state.depth);
       notes=notes.filter(n=>layers.has(n.id));
       edges=edges.filter(e=>layers.has(e.source)&&layers.has(e.target));
-      positions=ringPositions(layers);regional=[];
+      positions=ringPositions(layers);regions=[];
       hotNodes=new Set(layers.keys());hotEdges=sets(edges);
     }else if(state.view==='path'&&state.path?.nodes.length){
-      const idSet=new Set(state.path.nodes),edgeSet=new Set(state.path.edges);
-      notes=notes.filter(n=>idSet.has(n.id));
-      edges=edges.filter(e=>edgeSet.has(e.id));
-      positions=routePositions(state.path);regional=[];
-      hotNodes=idSet;hotEdges=edgeSet;
+      primaryPath=new Set(state.path.nodes);hotNodes=primaryPath;hotEdges=new Set(state.path.edges);
+      if(state.path.shared)midpoints=new Set(state.path.shared);
+      else if(state.path.nodes.length>2&&state.path.nodes.length%2===1)midpoints.add(state.path.nodes[(state.path.nodes.length-1)/2]);
+      positions=routePositions(state.path,neighbors,raw.degrees);regions=[];
+      notes=notes.filter(n=>Object.hasOwn(positions,n.id));
+      edges=edges.filter(e=>hotEdges.has(e.id)||(state.context&&Object.hasOwn(positions,e.source)&&Object.hasOwn(positions,e.target)));
     }else if(state.analytic){
       hotNodes=new Set(state.analytic.nodes);
       hotEdges=new Set(state.analytic.edges||edges.filter(e=>hotNodes.has(e.source)&&hotNodes.has(e.target)).map(e=>e.id));
@@ -334,9 +342,14 @@
       hotEdges=new Set(neighbors.get(state.selected)?.values()||[]);
     }
     return {
-      nodes:notes,edges,positions,regions:regional,layout:regional.length?layout:state.view,
+      nodes:notes,edges,positions,regions,communities,layout:state.view,between,primaryPath,midpoints,
+      frame:(!state.types.size&&!state.groups.size&&!state.families.size&&!state.relation)&&
+        (state.view==='comparison'||(state.view==='cluster'&&state.dataset!=='extended'))
+        ? DATA.snapshots[state.view==='comparison'&&[state.compareLeft,state.compareRight].includes('extended')?'extended':'after'].nodes
+          .map(node=>positions[node.id]) : [],
       visible:raw.visible,degrees:raw.degrees,selected:state.selected,edgeSelected:state.edge,hotNodes,hotEdges,
-      groups:new Map(notes.map(n=>[n.id,layout==='hierarchy'?n.tier:n.group])),edgeLabels:state.edgeLabels,control:['focus','path','comparison'].includes(state.view)
+      groups:new Map(notes.map(n=>[n.id,layout==='hierarchy'?n.tier:DESIGNS.groupOf[n.id]])),
+      control:['focus','path','comparison'].includes(state.view),edgeLabels:state.edgeLabels,pathVertical:innerWidth<650
     };
   }
   function renderFilters() {
@@ -389,7 +402,7 @@
     }).filter(x=>x.score).sort((a,b)=>b.score-a.score||a.n.id.localeCompare(b.n.id)).slice(0,14);
     state.searchActive=Math.min(state.searchActive,Math.max(0,found.length-1));
     for(const [i,{n}] of found.entries()){
-      const item=button(n.id,()=>{box.hidden=true;selectNode(n.id,{open:true,center:true});});
+      const item=button(n.id,()=>{box.hidden=true;toggleSearch(false);selectNode(n.id,{open:true,center:true});});
       item.classList.toggle('active',i===state.searchActive);
       item.append(element('small',n.type+' · '+GROUPS.get(n.group)[1]));
       box.append(item);
@@ -417,7 +430,7 @@
   function reset() {
     clearFilters({render:false});
     state.selected=null;state.edge=null;state.analytic=null;state.path=null;state.story=null;state.tab='details';
-    state.source='';state.target='';
+    state.source='';state.target='';state.context=false;
     if(state.view==='comparison'){state.diff=new Set(['added','removed','same']);}
     $('search').value='';$('search-results').hidden=true;
     view('cluster');
@@ -440,10 +453,9 @@
     if(state.view==='path'&&!drawn.nodes.some(node=>node.id===id)){state.view='cluster';state.path=null;refresh({fit:true,reposition:true});}
     state.selected=id;state.edge=null;state.analytic=null;state.tab='details';
     if(track)rememberNode(id);
-    openPanel(open);
+    openPanel(true);
     refresh({fit:state.view==='focus',reposition:state.view==='focus',renderControls:state.view==='focus'});
     if(center)graph.center(id);
-    if(mobile.matches&&!open)notify(id+' · 可開啟資訊面板');
   }
   function selectEdge(id){
     if(!drawn?.edges.some(e=>e.id===id))return;
@@ -490,9 +502,14 @@
       const direction=makeSelect('路徑方向',directions,state.direction,value=>{state.direction=value;state.path=null;state.story=null;pushURL();});
       const run=(kind)=>{state.pathKind=kind;state.path=findPath(modelData());state.tab='details';state.selected=null;state.edge=null;
         if(!state.path.nodes.length)notify(state.path.message);
-        openPanel(false);refresh({fit:true,reposition:true,renderControls:false});};
+        refresh({fit:true,reposition:true,renderControls:false});};
+      const expand=button('周圍網路',()=>{
+        state.context=!state.context;expand.setAttribute('aria-pressed',String(state.context));
+        refresh({fit:true,reposition:true,renderControls:false});
+      });
+      expand.setAttribute('aria-pressed',String(state.context));
       root.append(choose('起點','source'),choose('終點','target'),withControl('方向',direction),
-        button('最短路徑',()=>run('shortest'),'primary'),button('共同鄰居',()=>run('common')));
+        button('最短路徑',()=>run('shortest'),'primary'),button('共同鄰居',()=>run('common')),expand);
     }
     if(state.view==='comparison'){
       const choices=Object.entries(SNAP_NAMES);
@@ -724,6 +741,7 @@
     else overview();
   }
   function refresh({fit=false,reposition=false,renderControls=true}={}){
+    document.body.dataset.atlasView=state.view;
     $('snapshot').value=state.dataset;
     $('view-select').value=state.view;
     $('edges-toggle').setAttribute('aria-pressed',String(state.edgeLabels));
@@ -733,7 +751,7 @@
     if(renderControls)controls();
     const data=modelData(),timed=state.view==='timeline';
     drawn=viewData(data);
-    for(const id of ['cy','region-layer','label-layer','floating-tools','minimap'])$(id).hidden=timed;
+    for(const id of ['cy','contour-layer','region-layer','label-layer','floating-tools','minimap'])$(id).hidden=timed;
     $('timeline').hidden=!timed;
     if(timed)timeline(data.notes);
     else graph.draw(drawn,{fit,reposition});
@@ -780,7 +798,13 @@
     $('fullscreen').setAttribute('aria-label',state.presentation?'離開全螢幕':'圖譜全螢幕');
     requestAnimationFrame(()=>{graph.cy.resize();graph.fit();});
   }
+  function toggleSearch(open){
+    $('quick-search').classList.toggle('active',open);
+    $('search-toggle').setAttribute('aria-expanded',String(open));
+    if(open)$('search').focus();
+  }
   function bind(){
+    $('search-toggle').addEventListener('click',()=>toggleSearch(!$('quick-search').classList.contains('active')));
     $('snapshot').addEventListener('change',e=>selectSnapshot(e.target.value));
     $('view-select').addEventListener('change',e=>view(e.target.value));
     $('views').addEventListener('click',e=>{const item=e.target.closest('[data-view]');if(item)view(item.dataset.view);});
@@ -791,7 +815,7 @@
     $('search').addEventListener('input',()=>{state.searchActive=0;search();});
     $('search').addEventListener('keydown',e=>{
       if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();navigateSearch(e.key==='ArrowDown'?1:-1);}
-      if(e.key==='Escape')$('search-results').hidden=true;
+      if(e.key==='Escape'){$('search-results').hidden=true;toggleSearch(false);}
     });
     $('search-form').addEventListener('submit',e=>{
       e.preventDefault();
@@ -827,7 +851,7 @@
     matchMedia('(orientation: portrait)').addEventListener('change',()=>refresh({fit:true,reposition:true}));
     document.addEventListener('keydown',e=>{
       if((e.key==='/'||((e.metaKey||e.ctrlKey)&&e.key==='k'))&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)){
-        e.preventDefault();state.left=true;if(mobile.matches)state.mobile='left';showPanels();$('search').focus();
+        e.preventDefault();toggleSearch(true);
       }
       if(e.key==='Escape'&&state.presentation)fullscreen();
       else if(e.key==='Escape'&&state.mobile){state.mobile=null;showPanels();}
@@ -841,9 +865,10 @@
       const node=element('span'),line=element('i');line.style.setProperty('--signal',color);
       node.append(line,label);$('legend').append(node);
     }
-    bind();showPanels();renderFilters();
+    bind();renderFilters();
     const requested=query.get('node');
-    if(infoNode(requested)){state.selected=requested;rememberNode(requested);}
+    if(infoNode(requested)){state.selected=requested;rememberNode(requested);openPanel(true);}
+    else showPanels();
     if(state.view==='path'&&state.source&&state.target)state.path=findPath(modelData());
     refresh({fit:true,reposition:true});
     document.documentElement.dataset.ready='true';

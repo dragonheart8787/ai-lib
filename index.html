@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="description" content="探索 AI 產業、模型、工具和研究之間的可查證關係。">
-<title>AI Intelligence Atlas</title>
+<title>AI Intelligence Atlas — V3</title>
 <link rel="stylesheet" href="atlas/atlas.css">
 <script defer src="atlas/cytoscape.min.js"></script>
 <script defer src="atlas/data.js"></script>
+<script defer src="atlas/layouts.js"></script>
 <script defer src="atlas/graph.js"></script>
 <script defer src="atlas/app.js"></script>
 </head>
@@ -32,14 +33,15 @@
 <symbol id="ic-path" viewBox="0 0 24 24"><path d="M7 18h7a4 4 0 0 0 4-4V7"/><circle cx="5" cy="18" r="2"/><circle cx="18" cy="5" r="2"/></symbol>
 </defs></svg>
 <header class="top">
-  <button class="icon menu-switch" id="left-toggle" aria-label="探索工具欄" aria-controls="explorer" aria-expanded="true"><svg><use href="#ic-menu"/></svg></button>
+  <button class="icon menu-switch" id="left-toggle" aria-label="探索工具欄" aria-controls="explorer" aria-expanded="false"><svg><use href="#ic-menu"/></svg></button>
   <a class="brand" href="index.html" aria-label="AI Intelligence Atlas 首頁">
-    <span class="mark"><svg width="25" height="25" viewBox="0 0 30 30" fill="none"><path d="M4 22 12 7l5 8 3-5 6 12M7 22h16M12 7h5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="7" r="2.1" fill="currentColor"/><circle cx="20" cy="10" r="1.8" fill="currentColor"/></svg></span>
-    <span class="brand-copy"><strong><span class="brand-full">AI Intelligence Atlas</span><span class="brand-short">Atlas</span></strong><small>AI 技術與產業知識圖譜</small></span>
+    <span class="mark"><svg width="25" height="25" viewBox="0 0 30 30" fill="none"><path d="M7 20 12 8l10 6-15 6 9 3 6-9" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="7" cy="20" r="2" fill="currentColor"/><circle cx="12" cy="8" r="2" fill="currentColor"/><circle cx="22" cy="14" r="2" fill="currentColor"/><circle cx="16" cy="23" r="1.7" fill="currentColor"/></svg></span>
+    <span class="brand-copy"><strong><span class="brand-full">AI Intelligence Atlas</span><span class="brand-short">Atlas</span></strong></span>
   </a>
   <div class="top-divider"></div>
   <label class="snapshot-picker"><span>資料版本</span><select id="snapshot" aria-label="資料版本"><option value="extended">Extended V2</option><option value="after">Original After</option><option value="before">Original Before</option></select></label>
   <div class="top-spacer"></div>
+  <button class="icon search-switch" id="search-toggle" aria-label="開啟搜尋" aria-expanded="false"><svg><use href="#ic-search"/></svg></button>
   <div class="top-actions">
     <button id="theme" class="icon" aria-label="切換配色"><svg><use href="#ic-theme"/></svg></button>
     <button id="share" class="icon" aria-label="分享目前視圖"><svg><use href="#ic-share"/></svg></button>
@@ -48,7 +50,7 @@
         <button data-export="png">目前圖譜 PNG</button><button data-export="json">目前快照 JSON</button><button data-export="csv">關係與證據 CSV</button>
       </div>
     </details>
-    <button id="right-toggle" class="icon inspector-switch" aria-label="資訊面板" aria-controls="inspector" aria-expanded="true"><svg><use href="#ic-info"/></svg></button>
+    <button id="right-toggle" class="icon inspector-switch" aria-label="資訊面板" aria-controls="inspector" aria-expanded="false"><svg><use href="#ic-info"/></svg></button>
   </div>
 </header>
 
@@ -56,11 +58,6 @@
 <aside class="explorer" id="explorer" aria-label="探索">
   <div class="side-heading"><h1>探索</h1><button class="icon mobile-close" id="close-left" aria-label="關閉探索工具欄"><svg><use href="#ic-close"/></svg></button></div>
   <div class="left-body">
-    <form id="search-form" role="search" autocomplete="off"><div class="searchbox">
-      <svg><use href="#ic-search"/></svg><input id="search" type="search" placeholder="搜尋節點或筆記" aria-label="全文搜尋" aria-controls="search-results">
-      <kbd aria-hidden="true">/</kbd></div>
-      <div id="search-results" class="search-results" hidden></div>
-    </form>
     <section class="filter-area">
       <div class="side-label"><h2><svg><use href="#ic-filter"/></svg> 篩選</h2><button id="clear-filters" class="text-button">清除</button></div>
       <details class="filter-block" open><summary>實體類型 <output id="type-count"></output></summary><div id="type-filters" class="filters"></div></details>
@@ -81,10 +78,17 @@
 <section class="center" aria-label="互動圖譜">
   <div class="viewbar">
     <nav aria-label="圖譜模式" class="views" id="views">
-      <button data-view="cluster">群集</button><button data-view="galaxy">星系</button><button data-view="hierarchy">技術堆疊</button>
+      <button data-view="cluster">社群</button><button data-view="galaxy">星系</button><button data-view="intelligence">橋接</button><button data-view="hierarchy">技術堆疊</button>
       <button data-view="timeline">時間軸</button><button data-view="focus">聚焦</button><button data-view="path">路徑</button><button data-view="comparison">比較</button>
     </nav>
-    <div class="compact-view"><label for="view-select">圖譜模式</label><select id="view-select"><option value="cluster">群集</option><option value="galaxy">星系</option><option value="hierarchy">技術堆疊</option><option value="timeline">時間軸</option><option value="focus">聚焦</option><option value="path">路徑</option><option value="comparison">比較</option></select></div>
+    <div class="compact-view"><label for="view-select">圖譜模式</label><select id="view-select"><option value="cluster">語意社群</option><option value="galaxy">自然星系</option><option value="intelligence">橋接網路</option><option value="hierarchy">技術堆疊</option><option value="timeline">時間軸</option><option value="focus">聚焦</option><option value="path">路徑</option><option value="comparison">比較</option></select></div>
+    <div class="quick-search" id="quick-search">
+    <form id="search-form" role="search" autocomplete="off"><div class="searchbox">
+      <svg><use href="#ic-search"/></svg><input id="search" type="search" placeholder="搜尋名稱、別名或筆記" aria-label="全文搜尋" aria-controls="search-results">
+      <kbd aria-hidden="true">/</kbd></div>
+      <div id="search-results" class="search-results" hidden></div>
+    </form>
+    </div>
     <button id="edges-toggle" class="toggle-chip" aria-pressed="false">關係標籤</button>
   </div>
   <div class="stage" id="stage">
@@ -92,7 +96,8 @@
     <div id="mode-controls" class="mode-controls" hidden></div>
     <div id="cy" aria-label="互動節點與連線"></div>
     <div id="region-layer" class="region-layer" aria-hidden="true"></div>
-    <div id="label-layer" class="label-layer" aria-hidden="true"></div>
+    <canvas id="contour-layer" class="contour-layer" aria-hidden="true"></canvas>
+    <div id="label-layer" class="label-layer"></div>
     <section id="timeline" class="timeline" aria-label="時間軸" hidden></section>
     <div class="view-empty" id="view-empty" hidden></div>
     <div class="nav-tools">
@@ -106,7 +111,7 @@
     </div>
   </div>
   <div id="canvas-footer" class="canvas-footer">
-    <div id="visible-stats" aria-live="polite"></div><span class="footer-spacer"></span>
+    <div id="visible-stats" aria-live="polite"></div><span id="zoom-scale" class="zoom-scale"></span><span class="footer-spacer"></span>
     <div id="legend" class="legend" aria-label="關係圖例"></div><button id="reset" class="text-button">恢復全圖</button>
   </div>
 </section>

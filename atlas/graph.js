@@ -1,16 +1,20 @@
 'use strict';
 
 window.AtlasGraph = class AtlasGraph {
-  constructor({engine, stage, labels, regions, map, types, groups, families, onNode, onEdge, onBlank, onView}) {
-    Object.assign(this,{stage,labels,regions,map,types,groups,families,onView});
+  constructor({engine, stage, labels, regions, contours, map, types, groups, families, onNode, onEdge, onBlank, onView}) {
+    Object.assign(this,{stage,labels,regions,contours,map,types,onEdge,groups,families,onView});
     this.pins = new Map();
     this.measure = document.createElement('canvas').getContext('2d');
-    this.current = {nodes:[],edges:[],positions:{},visible:[],regions:[]};
+    this.current = {nodes:[],edges:[],positions:{},visible:[],regions:[],communities:[]};
     this.cy = cytoscape({
       container:engine, elements:[], layout:{name:'preset'}, minZoom:.13,maxZoom:3.4,
       boxSelectionEnabled:false, selectionType:'single', autounselectify:true,
       hideEdgesOnViewport:false, textureOnViewport:false,
       touchTapThreshold:9, desktopTapThreshold:4, style:this.rules()
+    });
+    this.cy.on('mouseover mouseout','node',e=>{
+      this.hovered=e.type==='mouseover'?e.target.id():null;
+      e.target.toggleClass('hovered',Boolean(this.hovered));this.queue();
     });
     this.cy.on('tap','node', e=>onNode(e.target.id()));
     this.cy.on('tap','edge', e=>onEdge(e.target.id()));
@@ -38,16 +42,20 @@ window.AtlasGraph = class AtlasGraph {
         'background-fit':'contain','background-image-opacity':.72
       }},
       {selector:'node.core',style:{'border-width':2.5,'border-color':light?'#293f38':'#c7e0d5'}},
+      {selector:'node.hovered, node.midpoint',style:{'border-width':3,'border-color':tint,'underlay-color':tint,'underlay-opacity':.15,'underlay-padding':5}},
       {selector:'node.hot',style:{'border-width':3,'border-color':tint,'z-index':7}},
       {selector:'node.selected',style:{'underlay-opacity':.21,'underlay-color':tint,'underlay-padding':7,'border-width':4,'z-index':10}},
       {selector:'node.pinned',style:{'border-style':'double','border-width':4,'border-color':'#f3c79c'}},
       {selector:'edge',style:{
-        'curve-style':'bezier','width':1.55,'line-color':'data(color)','target-arrow-color':'data(color)',
-        'source-arrow-color':'data(color)','target-arrow-shape':'triangle','source-arrow-shape':'data(reverse)',
+        'curve-style':'unbundled-bezier','control-point-distances':'data(bend)','control-point-weights':.5,'width':1.3,'line-color':'data(color)','target-arrow-color':'data(color)',
+        'source-arrow-color':'data(color)','target-arrow-shape':'none','source-arrow-shape':'none',
         'arrow-scale':.68,'opacity':light?.55:.60,'overlay-opacity':0,'overlay-padding':11,
         'line-style':'data(style)'
       }},
-      {selector:'edge.cross',style:{opacity:light?.18:.17,'width':1.25}},
+      {selector:'edge.cross',style:{opacity:light?.38:.36,'width':1.4}},
+      {selector:'edge.bridge',style:{opacity:.85,width:1.9}},
+      {selector:'edge.hot, edge.selected, edge.directional',style:{'target-arrow-shape':'triangle','source-arrow-shape':'data(reverse)'}},
+      {selector:'edge.route',style:{'curve-style':'straight'}},
       {selector:'edge.hot',style:{width:2.45,opacity:.94,'arrow-scale':.88,'z-index':6}},
       {selector:'edge.selected',style:{width:3.1,opacity:1,'arrow-scale':.98,'z-index':10}},
       {selector:'node.dim',style:{opacity:.43}},
@@ -64,44 +72,52 @@ window.AtlasGraph = class AtlasGraph {
     const activeNodes=new Set(data.nodes.map(n=>n.id));
     const activeEdges=new Set(data.edges.map(e=>e.id));
     const cy=this.cy;
+    if(this.layout!==data.layout){
+      this.layout=data.layout;
+      for(const node of cy.nodes())if(node.locked())node.unlock();
+    }
     cy.batch(()=>{
       cy.edges().filter(e=>!activeEdges.has(e.id())).remove();
       cy.nodes().filter(n=>!activeNodes.has(n.id())).remove();
       for(const row of data.nodes){
         const shape=this.types[row.type];
         const degree=data.degrees[row.id]||0;
+        const route=data.primaryPath.has(row.id);
+        const centrality=data.between[row.id]||0;
         const info={id:row.id,color:shape.color,shape:shape.shape,icon:shape.icon,
-          size:Math.round(20+Math.min(23,Math.sqrt(degree)*6)),type:row.type};
+          size:route?(data.midpoints.has(row.id)?44:38):Math.round(20+Math.min(18,Math.sqrt(degree)*4+centrality*18)),type:row.type};
         let n=cy.getElementById(row.id);
-        const location=this.pins.get(row.id)||data.positions[row.id]||{x:0,y:0};
+        const location=(!route&&this.pins.get(row.id))||data.positions[row.id]||{x:0,y:0};
         if(n.empty()) n=cy.add({group:'nodes',data:info,position:location});
         else{
           n.data(info);
           if(reposition&&!n.locked()) n.position(location);
         }
         n.classes('');
-        n.toggleClass('core',degree>=6);
+        n.toggleClass('core',degree>=6||centrality>=.088);
+        n.toggleClass('midpoint',data.midpoints.has(row.id));
         n.toggleClass('added',row.delta==='added');
         n.toggleClass('removed',row.delta==='removed');
-        if(this.pins.has(row.id)){n.lock();n.addClass('pinned');}
+        if(this.pins.has(row.id)&&!route){n.lock();n.addClass('pinned');}else if(n.locked())n.unlock();
       }
       for(const row of data.edges){
         const directed = row.evidence[0];
         const reverse = row.evidence.some(r=>r.origin===directed.target);
         const family=directed.family;
+        const cross=data.groups.get(row.source)!==data.groups.get(row.target);
+        const bridge=cross&&Math.max(data.between[row.source]||0,data.between[row.target]||0)>.055;
         const info={id:row.id,source:directed.origin,target:directed.target,
           color:this.families.get(family)[1],reverse:reverse?'triangle':'none',
-          style:family==='industry'?'dashed':family==='research'?'dotted':'solid'};
+          bend:(directed.origin<directed.target?1:-1)*(cross?13:5),style:family==='industry'?'dashed':family==='research'?'dotted':'solid'};
         let edge=cy.getElementById(row.id);
         if(edge.nonempty()&&(edge.source().id()!==info.source||edge.target().id()!==info.target)){edge.remove();edge=cy.collection();}
         if(edge.empty()) edge=cy.add({group:'edges',data:info});
         else edge.data(info);
         edge.classes('');
-        const mode = data.layout;
-        if(mode==='cluster'||mode==='comparison'||mode==='hierarchy') {
-          const a=edge.source().id(),b=edge.target().id();
-          edge.toggleClass('cross',data.groups.get(a)!==data.groups.get(b));
-        }
+        edge.toggleClass('cross',cross);
+        edge.toggleClass('bridge',bridge&&data.layout==='intelligence');
+        edge.toggleClass('directional',this.near===true);
+        edge.toggleClass('route',data.primaryPath.size>0&&data.hotEdges.has(row.id));
         edge.toggleClass('added',row.delta==='added');
         edge.toggleClass('removed',row.delta==='removed');
       }
@@ -126,15 +142,21 @@ window.AtlasGraph = class AtlasGraph {
       }
     });
   }
+  density() {
+    const ratio=this.cy.zoom()/(this.fitScale||1);
+    return [ratio,ratio>=1.58?'近景':ratio>=1.13?'中景':'全覽'];
+  }
   fit() {
     const current=this.current;
     if(!current.nodes.length) return;
     this.cy.resize();
     const b=this.bounds(true);
-    const w=this.cy.width(),h=this.cy.height(), top=current.control?105:52, bottom=64;
+    const w=this.cy.width(),h=this.cy.height(), controls=document.getElementById('mode-controls');
+    const top=current.control?controls.offsetTop+controls.offsetHeight+14:52, bottom=54;
     const gap=w<550?18:36;
-    const zoom=Math.min(1.23,Math.max(.13,Math.min((w-2*gap)/Math.max(90,b.x2-b.x1),(h-top-bottom)/Math.max(80,b.y2-b.y1))));
+    const zoom=Math.min(current.primaryPath.size?1.48:1.23,Math.max(.13,Math.min((w-2*gap)/Math.max(90,b.x2-b.x1),(h-top-bottom)/Math.max(80,b.y2-b.y1))));
     const midX=(b.x1+b.x2)/2,midY=(b.y1+b.y2)/2;
+    this.fitScale=zoom;
     this.cy.viewport({zoom,pan:{x:w/2-midX*zoom,y:(top+h-bottom)/2-midY*zoom}});
     this.queue();
   }
@@ -142,6 +164,7 @@ window.AtlasGraph = class AtlasGraph {
     const b={x1:Infinity,x2:-Infinity,y1:Infinity,y2:-Infinity};
     const add=(x,y)=>{b.x1=Math.min(b.x1,x);b.x2=Math.max(b.x2,x);b.y1=Math.min(b.y1,y);b.y2=Math.max(b.y2,y);};
     for (const node of this.cy.nodes()){const p=node.position();add(p.x-25,p.y-24);add(p.x+25,p.y+24);}
+    if(withRegions){for(const p of this.current.frame||[]){add(p.x-25,p.y-24);add(p.x+25,p.y+24);}}
     if(withRegions){for(const region of this.current.regions){add(region.x,region.y);add(region.x+region.w,region.y+region.h);}}
     if(!Number.isFinite(b.x1)) return {x1:0,x2:1,y1:0,y2:1};
     return b;
@@ -154,108 +177,145 @@ window.AtlasGraph = class AtlasGraph {
         this.drawOverlay();
         this.drawMap();
       }
-      if(this.onView) this.onView(this.cy.zoom());
+      if(this.onView) this.onView(...this.density());
     });
   }
-  drawOverlay() {
-    const cy=this.cy, scale=cy.zoom(), pan=cy.pan();
-    const w=cy.width(),h=cy.height();
-    if(!w||!h) return;
-    const regionDOM=document.createDocumentFragment();
-    const labelsDOM=document.createDocumentFragment();
-    const obstacles=[];
-    const sheet=this.current;
-    const fixedTop=sheet.control?102:52;
-    const hit=(r,s)=>r.x<s.x+s.w&&r.x+r.w>s.x&&r.y<s.y+s.h&&r.y+r.h>s.y;
-    const font='system-ui, "Noto Sans TC", sans-serif';
-    const reserve=(box)=>obstacles.push(box);
-    for(const region of sheet.regions){
-      const x=region.x*scale+pan.x,y=region.y*scale+pan.y;
-      const rw=region.w*scale,rh=region.h*scale;
-      if(x>w||y>h||x+rw<0||y+rh<0) continue;
-      const block=document.createElement('div');
-      block.className='region-box';
-      Object.assign(block.style,{left:x+'px',top:y+'px',width:rw+'px',height:rh+'px'});
-      block.style.setProperty('--region',region.color);
-      if(rw>72&&rh>28){
-        const title=document.createElement('span');
-        title.className='region-title';
-        title.textContent=rw>124?region.label:region.short;
-        const count=document.createElement('span');
-        count.className='region-count'; count.textContent=String(region.count);
-        if(rw<125) count.hidden=true;
-        block.append(title,count);
-        reserve({x:x+4,y:y+4,w:Math.max(rw-8,1),h:19});
+  hull(points) {
+    const sorted=points.sort((a,b)=>a.x-b.x||a.y-b.y);
+    const side=order=>{
+      const result=[];
+      for(const c of order){
+        while(result.length>1){
+          const b=result.at(-1),a=result.at(-2);
+          if((b.x-a.x)*(c.y-a.y)>(b.y-a.y)*(c.x-a.x))break;
+          result.pop();
+        }
+        result.push(c);
       }
-      regionDOM.append(block);
-    }
-    const points=new Map();
-    for(const n of cy.nodes()){
-      const p=n.renderedPosition(),r=n.renderedWidth()/2+2;
-      if(p.x+r<0||p.x-r>w||p.y+r<0||p.y-r>h) continue;
-      points.set(n.id(),{x:p.x,y:p.y,r});
-      reserve({x:p.x-r-1,y:p.y-r-1,w:2*r+2,h:2*r+2});
-    }
-    const styleLabel=(label,m,s,choices,isEdge)=>{
-      const className=isEdge?'edge-label':'graph-label'+(s?' emphasis':'');
-      this.measure.font=(s?'750 ':'650 ')+(isEdge?'9px ':'10.4px ')+font;
-      const tw=Math.ceil(this.measure.measureText(label).width)+11;
-      const th=16;
-      for(const [x,y] of choices(tw)){
-        const box={x:Math.round(x),y:Math.round(y),w:tw,h:th};
-        if(box.x<6||box.y<fixedTop||box.x+tw>w-6||box.y+th>h-8||
-          (box.y>h-92&&box.x+tw>w-322)||obstacles.some(block=>hit(box,block))) continue;
-        const span=document.createElement('span');
-        span.className=className;span.style.left=box.x+'px';span.style.top=box.y+'px';
-        span.textContent=label;
-        span.dataset.id=m;
-        reserve({...box,w:box.w+1,h:box.h+1});
-        labelsDOM.append(span);
-        return true;
-      }
-      return false;
+      return result.slice(0,-1);
     };
-    const dynamicCap=scale>=1.05?90:scale>=.68?44:scale>=.43?31:18;
-    const visited=new Map();
-    const rank=row=>(sheet.selected===row.id?1000:0)+(sheet.hotNodes.has(row.id)?200:0)+(row.delta==='added'?11:0)+(sheet.degrees[row.id]||0);
-    const ranked=[...sheet.nodes].sort((a,b)=>rank(b)-rank(a)||a.id.localeCompare(b.id));
-    let chosen=0;
-    for(const note of ranked){
-      const pt=points.get(note.id);
-      if(!pt) continue;
-      const preferred=sheet.hotNodes.has(note.id)||sheet.selected===note.id;
-      const grouped=['cluster','comparison','hierarchy'].includes(sheet.layout);
-      const prior=visited.get(note.group)||0;
-      const quota=scale>=.85?9:scale>=.56?5:3;
-      if(!preferred&&(chosen>=dynamicCap||(grouped&&prior>=quota)))continue;
-      if(!preferred&&sheet.hotNodes.size&&chosen>=12&&scale<.78)continue;
-      const label=scale>=1.25?note.id:note.label;
-      const short=label.length>33?label.slice(0,30)+'…':label;
-      const added=styleLabel(short,note.id,preferred,(tw)=>{
-        const above=[pt.x-tw/2,pt.y-pt.r-19];
-        const below=[pt.x-tw/2,pt.y+pt.r+3];
-        const right=[pt.x+pt.r+3,pt.y-8];
-        const left=[pt.x-pt.r-tw-3,pt.y-8];
-        return grouped?[above,right,left,below]:[right,below,left,above];
-      },false);
-      if(added){visited.set(note.group,prior+1);chosen++;}
+    return [...side(sorted),...side(sorted.reverse())];
+  }
+  drawCommunities(points,fragment,place,w,h,scale) {
+    const canvas=this.contours, dpr=devicePixelRatio||1;
+    if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
+      canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
     }
-    if(sheet.edgeLabels){
-      let count=0;
-      const ordered=[...sheet.edges].sort((a,b)=>Number(sheet.hotEdges.has(b.id))-Number(sheet.hotEdges.has(a.id)));
-      for(const row of ordered){
-        if(count>22) break;
-        if(scale<.8&&!sheet.hotEdges.has(row.id)) continue;
-        const e=cy.getElementById(row.id);
-        if(e.empty()) continue;
-        const pt=e.renderedMidpoint();
+    const ctx=canvas.getContext('2d');
+    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+    const light=document.documentElement.dataset.theme==='light';
+    for(const area of this.current.communities){
+      const active=area.ids.map(id=>points.get(id)).filter(Boolean);
+      if(active.length<2)continue;
+      const cloud=active.flatMap(p=>Array.from({length:8},(_,i)=>{
+        const t=i*Math.PI/4, r=p.r+Math.max(13,28*scale);
+        return {x:p.x+Math.cos(t)*r,y:p.y+Math.sin(t)*r};
+      }));
+      const hull=this.hull(cloud);
+      ctx.beginPath();
+      for(const [i,p] of hull.entries()){
+        const q=hull[(i+1)%hull.length],x=(p.x+q.x)/2,y=(p.y+q.y)/2;
+        if(i===0)ctx.moveTo(x,y);else ctx.quadraticCurveTo(p.x,p.y,x,y);
+      }
+      const p=hull[0],q=hull[1];ctx.quadraticCurveTo(p.x,p.y,(p.x+q.x)/2,(p.y+q.y)/2);
+      ctx.closePath();ctx.fillStyle=area.color;ctx.strokeStyle=area.color;
+      ctx.globalAlpha=light?.1:.055;ctx.fill();
+      ctx.globalAlpha=light?.43:.25;ctx.lineWidth=1;ctx.stroke();ctx.globalAlpha=1;
+      const x=active.reduce((sum,p)=>sum+p.x,0)/active.length;
+      const top=Math.min(...hull.map(p=>p.y)),bottom=Math.max(...hull.map(p=>p.y));
+      const tag=place(area.label,area.id,'group-caption',tw=>[[x-tw/2,top-17],[x-tw/2,bottom+1]],fragment);
+      if(tag)tag.style.setProperty('--community',light?'#48566b':area.color);
+    }
+  }
+  drawOverlay() {
+    const cy=this.cy,w=cy.width(),h=cy.height(),scale=cy.zoom(),pan=cy.pan();
+    if(!w||!h)return;
+    const sheet=this.current,[relative]=this.density(),route=sheet.primaryPath?.size>0;
+    const near=relative>=1.58,mid=relative>=1.13;
+    if(this.near!==near){this.near=near;cy.edges().toggleClass('directional',near);}
+    const labels=document.createDocumentFragment(),regions=document.createDocumentFragment();
+    const obstacles=[],points=new Map();
+    const control=document.getElementById('mode-controls');
+    const fixedTop=sheet.control?control.offsetTop+control.offsetHeight+7:50;
+    const nav=document.querySelector('.nav-tools').getBoundingClientRect();
+    const stage=this.stage.getBoundingClientRect();
+    if(nav.width&&nav.height)obstacles.push({x:nav.left-stage.left,y:nav.top-stage.top,w:nav.width,h:nav.height});
+    for(const n of cy.nodes()){
+      const {x,y}=n.renderedPosition(),r=n.renderedWidth()/2+2;
+      if(x+r<0||x-r>w||y+r<0||y-r>h)continue;
+      points.set(n.id(),{x,y,r});
+      obstacles.push({x:x-r,y:y-r,w:2*r,h:2*r});
+    }
+    const place=(label,id,klass,choices,fragment=labels)=>{
+      const edge=klass==='edge-label',caption=klass==='group-caption';
+      const size=caption?(w<525?9:10):edge?10:route?13:11;
+      const height=route?(edge?23:20):18;
+      this.measure.font=(caption?'790':edge?'630':'750')+' '+size+'px system-ui, "Noto Sans TC", sans-serif';
+      const tw=Math.ceil(this.measure.measureText(label).width)+(caption?24:edge?18:10);
+      for(const [x,y] of choices(tw)){
+        if(x<5||y<fixedTop||x+tw>w-5||y+height>h-6||
+          obstacles.some(b=>x<b.x+b.w&&x+tw>b.x&&y<b.y+b.h&&y+height>b.y))continue;
+        const labelEl=document.createElement(edge?'button':'span');
+        labelEl.className=klass;labelEl.dataset.id=id;
+        Object.assign(labelEl.style,{left:Math.round(x)+'px',top:Math.round(y)+'px'});
+        labelEl.textContent=label;
+        if(edge)labelEl.onclick=()=>this.onEdge(id);
+        obstacles.push({x,y,w:tw+2,h:height+2});fragment.append(labelEl);
+        return labelEl;
+      }
+      return null;
+    };
+    for(const region of sheet.regions){
+      const x=region.x*scale+pan.x,y=region.y*scale+pan.y,rw=region.w*scale,rh=region.h*scale;
+      if(rw<30||rh<15||x>w||y>h||x+rw<0||y+rh<0)continue;
+      const block=document.createElement('div');
+      block.className='region-box';block.style.setProperty('--region',region.color);
+      Object.assign(block.style,{left:x+'px',top:y+'px',width:rw+'px',height:rh+'px'});
+      const title=document.createElement('span');title.className='region-title';title.textContent=region.label;
+      block.append(title);regions.append(block);
+    }
+    const rank=row=>(sheet.selected===row.id?1000:0)+(this.hovered===row.id?450:0)+
+      (sheet.hotNodes.has(row.id)?200:0)+(row.delta==='added'?11:0)+(sheet.degrees[row.id]||0)+(sheet.between?.[row.id]||0)*22;
+    const ranked=[...sheet.nodes].sort((a,b)=>rank(b)-rank(a)||a.id.localeCompare(b.id));
+    const representatives=new Map();
+    const cap=near?92:mid?58:w>=1100?35:w>=700?28:16;
+    let count=0;
+    const nodes=()=>{
+      for(const note of ranked){
+        const p=points.get(note.id);
+        if(!p)continue;
+        const preferred=sheet.hotNodes.has(note.id)||sheet.selected===note.id||this.hovered===note.id;
+        const group=sheet.groups.get(note.id);
+        const prior=representatives.get(group)||0;
+        if(!preferred&&(count>=cap||(!near&&prior>=(mid?8:w<550?2:4))||(route&&!mid)))continue;
+        const label=route||near?note.id:note.label;
+        const trim=route||near?46:29;
+        const placed=place(label.length>trim?label.slice(0,trim-1)+'…':label,note.id,'graph-label'+(preferred?' emphasis':''),
+          tw=>{
+            const above=[p.x-tw/2,p.y-p.r-22],below=[p.x-tw/2,p.y+p.r+4];
+            const right=[p.x+p.r+4,p.y-9],left=[p.x-p.r-tw-5,p.y-9];
+            return route?(sheet.pathVertical?[left,right,below]:[below,above,right,left]):[right,left,below,above];
+          });
+        if(placed){representatives.set(group,prior+1);count++;}
+      }
+    };
+    this.drawCommunities(points,labels,place,w,h,scale);
+    nodes();
+    if(route||near||sheet.edgeLabels){
+      let shown=0;
+      for(const row of [...sheet.edges].sort((a,b)=>Number(sheet.hotEdges.has(b.id))-Number(sheet.hotEdges.has(a.id)))){
+        const hot=sheet.hotEdges.has(row.id);
+        if(shown>=22||(route&&!hot&&!near))continue;
+        const e=cy.getElementById(row.id),pt=e.renderedMidpoint();
         if(!Number.isFinite(pt.x)||!Number.isFinite(pt.y))continue;
-        styleLabel(row.evidence[0].relation,row.id,false,tw=>[[pt.x-tw/2,pt.y-19],[pt.x-tw/2,pt.y+3]],true);
-        count++;
+        const placed=place(row.evidence[0].relation,row.id,'edge-label',tw=>sheet.pathVertical&&route?
+          [[pt.x+12,pt.y-11],[pt.x-tw-12,pt.y-11]]:
+          [[pt.x-tw/2,pt.y-(route?37:23)],[pt.x-tw/2,pt.y+6],[pt.x+5,pt.y-23]]);
+        if(placed)shown++;
       }
     }
-    this.regions.replaceChildren(regionDOM);
-    this.labels.replaceChildren(labelsDOM);
+    this.regions.replaceChildren(regions);
+    this.labels.replaceChildren(labels);
   }
   drawMap() {
     const map=this.map,ctx=map.getContext('2d');
@@ -320,6 +380,7 @@ window.AtlasGraph = class AtlasGraph {
     canvas.width=Math.round(r.width*factor);canvas.height=Math.round(r.height*factor);
     const ctx=canvas.getContext('2d');ctx.scale(factor,factor);
     ctx.fillStyle=this.readPaint('--canvas');ctx.fillRect(0,0,r.width,r.height);
+    ctx.drawImage(this.contours,0,0,r.width,r.height);
     for(const item of this.regions.children){
       const box=item.getBoundingClientRect(),css=getComputedStyle(item),x=box.left-r.left,y=box.top-r.top;
       ctx.fillStyle=css.backgroundColor;ctx.fillRect(x,y,box.width,box.height);
