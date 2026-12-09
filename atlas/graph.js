@@ -288,7 +288,8 @@ window.AtlasGraph = class AtlasGraph {
         const group=sheet.groups.get(note.id);
         const prior=representatives.get(group)||0;
         if(!preferred&&(count>=cap||(!near&&prior>=(mid?8:w<550?2:4))||(route&&!mid)))continue;
-        const label=route||near?note.id:note.label;
+        const compactRoute=route&&sheet.pathVertical&&w<460;
+        const label=(route||near)&&!compactRoute?note.id:note.label;
         const trim=route||near?46:29;
         const placed=place(label.length>trim?label.slice(0,trim-1)+'…':label,note.id,'graph-label'+(preferred?' emphasis':''),
           tw=>{
